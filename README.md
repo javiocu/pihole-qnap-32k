@@ -1,23 +1,30 @@
-Pi-hole v6 for QNAP ARMv7 32KB pagesize. Statically compiled FTL + Debian Bookworm builder + Bullseye runtime. Ready for TS-431P3 and similar.
+Pi-hole v6 for QNAP ARMv7 32KB pagesize. Statically compiled FTL v6.9 + Debian Bookworm runtime. Ready for TS-431P3 and similar.
 
-# Pi-hole v6.6.2 for QNAP NAS (ARMv7 - 32KB Page Size)
+# Pi-hole v6.9 for QNAP NAS (ARMv7 - 32KB Page Size)
 
-Custom-built **Pi-hole FTL v6.6.2** image specifically designed for **QNAP NAS devices** with ARMv7 CPUs and 32KB memory page size (e.g., TS-431P3 with Annapurna Labs AL314 kernel).
+Custom-built **Pi-hole FTL v6.9** image specifically designed for **QNAP NAS devices** with ARMv7 CPUs and 32KB memory page size (e.g., TS-431P3 with Annapurna Labs AL314 kernel).
 
 ## Why This Image?
 
 Official Pi-hole Docker images crash on QNAP NAS models with 32KB kernel page size due to binary incompatibility (Segmentation Fault). This image solves that by:
 
 - **Statically compiled FTL** with `-static -Wl,-z,max-page-size=32768` linker flag
-- **Debian Bookworm builder** (CMake 3.25, nettle 3.10.2, mbedtls 4.0.0 from source) + **Debian Bullseye runtime**
-- Includes **web interface**, **lighttpd**, **PHP**, and **CLI tools** (`pihole`, `pihole-FTL`)
+- **Alpine 3.20 builder** (mbedtls 4.0.0 compiled from source) + **Debian 12 Bookworm Slim runtime**
+- Includes **web interface** and **CLI tools** (`pihole`, `pihole-FTL`). Pi-hole v6 serves the web UI from FTL itself, so lighttpd and PHP are no longer needed.
 - Full **ARMv7** (32-bit) compatibility
-- Official Pi-hole web assets from upstream
+- Official Pi-hole web assets and scripts from upstream (`pihole/pihole:2026.11.0`)
 
 ## Supported Hardware
 
 ✅ **Tested & Verified:** QNAP TS-431P3 (Alpine AL314 CPU)  
 ⚠️ **Likely Compatible:** TS-431P2, TS-231P3, and other ARMv7 QNAP NAS models with 32KB page kernels
+
+## Tags
+
+| Tag | FTL | Docker Pi-hole assets | Runtime |
+|---|---|---|---|
+| `v6.9`, `latest` | v6.9 | 2026.11.0 | Debian 12 Bookworm Slim |
+| `v6.6.2-debian` | v6.6.2 | - | Debian 11 Bullseye Slim |
 
 ## Quick Start
 
@@ -39,7 +46,7 @@ networks:
 
 services:
   pihole:
-    image: javiocu/pihole-qnap-32k:v6.6.2-debian
+    image: javiocu/pihole-qnap-32k:v6.9
     container_name: pihole
     hostname: pihole
     restart: unless-stopped
@@ -72,7 +79,7 @@ docker exec -it pihole pihole setpassword
 ```yaml
 services:
   pihole:
-    image: javiocu/pihole-qnap-32k:v6.6.2-debian
+    image: javiocu/pihole-qnap-32k:v6.9
     container_name: pihole
     networks:
       qnet_static:
@@ -88,40 +95,76 @@ services:
     # ...
 ```
 
-## Upgrading from v6.4
+## Upgrading from v6.6.2-debian or v6.4
 
 ```bash
 cd /share/Container/pihole
 docker-compose down
 cp -r etc etc-backup-$(date +%Y%m%d)
-# Edit docker-compose.yml → change image to v6.6.2-debian
+# Edit docker-compose.yml → change image to v6.9
 docker-compose up -d
 ```
 
-All settings, blocklists, and custom DNS entries are preserved.
+All settings, blocklists, and custom DNS entries are preserved. You can also create a backup from the web UI (Settings → Teleporter) before upgrading.
+
+## Building from Source
+
+The Dockerfile expects the FTL source code and the mbedtls 4.0.0 tarball next to it. Download both on the host first, so the build does not depend on GitHub connectivity from inside the container:
+
+```bash
+git clone --depth 1 --branch v6.9 [https://github.com/pi-hole/FTL.git](https://github.com/pi-hole/FTL.git) FTL
+curl -L -o mbedtls-4.0.0.tar.bz2 \
+  [https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.0.0/mbedtls-4.0.0.tar.bz2](https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.0.0/mbedtls-4.0.0.tar.bz2)
+```
+
+Build for ARMv7 (emulated on x86_64 with QEMU/buildx, about 15-20 minutes):
+
+```bash
+docker buildx build --platform linux/arm/v7 \
+  -t javiocu/pihole-qnap-32k:v6.9 \
+  --output type=docker \
+  .
+```
+
+To load the image on the NAS without Docker Hub:
+
+```bash
+docker save -o pihole-qnap-32k-v6.9.tar javiocu/pihole-qnap-32k:v6.9
+# copy the .tar to the NAS, then on the NAS:
+docker load -i /share/Public/pihole-qnap-32k-v6.9.tar
+```
+
+## Known Limitations
+
+- `pihole -v` may show `Core N/A`, `Web N/A` and `FTL vDev`. This is cosmetic: DNS filtering and the web interface work normally.
+- The `ENTRYPOINT` runs `pihole-FTL no-daemon` directly, without the official Pi-hole startup script.
 
 ## Technical Details
 
 | | |
 |---|---|
-| **FTL Version** | v6.6.2 |
-| **Builder** | Debian Bookworm Slim (CMake 3.25) |
-| **Runtime** | Debian Bullseye Slim |
-| **nettle** | 3.10.2 (compiled from source) |
+| **FTL Version** | v6.9 |
+| **Docker Pi-hole assets** | 2026.11.0 (Core v6.6) |
+| **Builder** | Alpine 3.20 |
+| **Runtime** | Debian 12 Bookworm Slim |
 | **mbedtls** | 4.0.0 (compiled from source) |
 | **Linking** | Static (`-static -Wl,-z,max-page-size=32768`) |
-| **Web Server** | lighttpd + PHP |
+| **Web Server** | Built into FTL |
 | **Architecture** | linux/arm/v7 |
 
 ## Changelog
 
+### v6.9 (2026-12)
+- Updated to Pi-hole FTL v6.9 (Docker Pi-hole 2026.11.0)
+- Runtime moved from Debian Bullseye to Debian 12 Bookworm Slim (Bullseye security repositories are no longer available)
+- Builder moved to Alpine 3.20, with mbedtls 4.0.0 compiled from source (FTL v6.9 does not build against mbedtls 3.x)
+- Official web assets pinned to `pihole/pihole:2026.11.0` instead of `latest`
+- Removed lighttpd and PHP from the runtime
+
 ### v6.6.2-debian (2026-05)
 - Updated to Pi-hole FTL v6.6.2
-- Changed builder to Debian Bookworm (CMake 3.25 nativo)
-- nettle 3.10.2 compilada desde fuentes (requiere balloon.h de nettle ≥3.9)
-- mbedtls 4.0.0 compilada desde fuentes
-- Linkado 100% estático verificado (`ldd: not a dynamic executable`)
-- Runtime Debian Bullseye preservado
+- Debian Bookworm builder, nettle 3.10.2 and mbedtls 4.0.0 compiled from source
+- Debian Bullseye runtime preserved
 
 ### v6.4 (2026-02)
 - Updated to Pi-hole FTL v6.4
